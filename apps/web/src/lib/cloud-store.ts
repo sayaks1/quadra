@@ -51,14 +51,41 @@ function defaultSettings(): QuadraSettings {
   };
 }
 
+type SupabaseAdmin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
+
+const PAGE_SIZE = 1000;
+
+/**
+ * Supabase/PostgREST caps a plain select at 1000 rows, so large tables
+ * (cards, reviews) would be silently truncated. Page through by id.
+ */
+async function selectAllRows<T>(
+  supabase: SupabaseAdmin,
+  table: "decks" | "cards" | "reviews",
+  columns = "*",
+): Promise<{ data: T[]; error: { message: string } | null }> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from(table)
+      .select(columns)
+      .order("id", { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) return { data: rows, error };
+    const page = (data ?? []) as T[];
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
 export async function pullCloudStore(): Promise<QuadraStore | null> {
   const supabase = getSupabaseAdmin();
   if (!supabase) return null;
 
   const [decksRes, cardsRes, reviewsRes, settingsRes] = await Promise.all([
-    supabase.from("decks").select("*"),
-    supabase.from("cards").select("*"),
-    supabase.from("reviews").select("*"),
+    selectAllRows<DeckRow>(supabase, "decks"),
+    selectAllRows<CardRow>(supabase, "cards"),
+    selectAllRows<ReviewRow>(supabase, "reviews"),
     supabase.from("settings").select("*").eq("id", "default").maybeSingle(),
   ]);
 
@@ -204,12 +231,12 @@ export async function pushCloudStore(
 }
 
 async function deleteMissingIds(
-  supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  supabase: SupabaseAdmin,
   table: "decks" | "cards" | "reviews",
   keepIds: string[],
 ) {
   const keep = new Set(keepIds);
-  const { data, error } = await supabase.from(table).select("id");
+  const { data, error } = await selectAllRows<{ id: string }>(supabase, table, "id");
   if (error) throw new Error(error.message);
   const toDelete = ((data ?? []) as { id: string }[])
     .map((r) => r.id)
