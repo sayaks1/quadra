@@ -1,6 +1,5 @@
-import { mkdir, writeFile } from "fs/promises";
-import path from "path";
 import { NextResponse } from "next/server";
+import { saveMedia } from "@/lib/media";
 
 export const runtime = "nodejs";
 
@@ -14,21 +13,13 @@ export async function POST(req: Request) {
   }
 
   const key = process.env.OPENAI_API_KEY;
-  const mediaDir = path.join(process.cwd(), ".data", "media");
-  await mkdir(mediaDir, { recursive: true });
-
   if (!key) {
-    // Mock: return a tiny silent-ish wav placeholder marker; client can fall back to speechSynthesis
-    const id = `tts_mock_${Date.now()}`;
-    await writeFile(
-      path.join(mediaDir, `${id}.json`),
-      JSON.stringify({ text, language, mock: true }),
-      "utf8",
-    );
+    // No TTS provider: the card is saved without audio and study falls back
+    // to the device's built-in voice.
     return NextResponse.json({
-      audioKey: id,
+      audioKey: null,
       mock: true,
-      message: "OPENAI_API_KEY not set — use browser speech or record your voice.",
+      message: "OPENAI_API_KEY not set — study will use the device voice.",
     });
   }
 
@@ -54,7 +45,9 @@ export async function POST(req: Request) {
   }
 
   const buf = Buffer.from(await res.arrayBuffer());
-  const id = `tts_${Date.now()}`;
-  await writeFile(path.join(mediaDir, `${id}.mp3`), buf);
-  return NextResponse.json({ audioKey: `${id}.mp3`, mock: false });
+  const lang = language === "ko" || language === "zh" ? language : "ja";
+  // Goes to Supabase Storage when configured (local disk otherwise) — a
+  // server's own disk is wiped on hosts like Vercel, so never rely on it.
+  const saved = await saveMedia(`tts_${lang}_${Date.now()}.mp3`, buf, "audio/mpeg");
+  return NextResponse.json({ audioKey: saved.key, mock: false, backend: saved.backend });
 }

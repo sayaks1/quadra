@@ -133,19 +133,16 @@ export function StudyView({ deckId }: { deckId?: string }) {
     const href = audioHrefFor(audioUrl, current);
 
     if (href) {
-      // Reuse the prefetched element when possible so flip plays in the same
-      // user-gesture turn (creating a new Audio forces another network wait and
-      // often loses autoplay — especially on slower Anki Chinese clips).
       if (typeof window !== "undefined" && window.speechSynthesis) {
         window.speechSynthesis.cancel();
       }
-      let el = audioElRef.current;
-      if (!el || el.src !== href) {
-        stopAudio();
-        el = new Audio();
-        el.preload = "auto";
+      // One shared element for the whole session: iOS only lets a page play
+      // from an element that has started inside a tap, so reusing it keeps
+      // later retries (outside the gesture) allowed.
+      const el = sharedAudio();
+      audioElRef.current = el;
+      if (el.src !== href) {
         el.src = href;
-        audioElRef.current = el;
       } else {
         el.pause();
         try {
@@ -161,22 +158,22 @@ export function StudyView({ deckId }: { deckId?: string }) {
         finished = true;
         void speakFallback(spoken, deck?.language);
       };
+      const stillCurrent = () => !finished && el.src === href;
 
-      const tryPlay = (target: HTMLAudioElement, allowRetry: boolean) => {
-        if (finished || audioElRef.current !== target) return;
-        void target
+      const tryPlay = (allowRetry: boolean) => {
+        if (!stillCurrent()) return;
+        void el
           .play()
           .then(() => {
             finished = true;
           })
           .catch(() => {
-            if (!allowRetry) return;
-            // Recreate once — helps when a cached/aborted element won't restart.
-            const retry = new Audio();
-            retry.preload = "auto";
-            retry.src = href;
-            audioElRef.current = retry;
-            void retry
+            if (!allowRetry || !stillCurrent()) return;
+            // Another app (music, podcast, call) can leave the element stuck
+            // after it takes the audio session. Reload the same element and
+            // try once more before falling back to the device voice.
+            el.load();
+            void el
               .play()
               .then(() => {
                 finished = true;
@@ -186,22 +183,25 @@ export function StudyView({ deckId }: { deckId?: string }) {
       };
 
       if (el.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        tryPlay(el, true);
+        tryPlay(true);
       } else {
-        // Still invoke play() in the flip gesture turn — browsers often allow
-        // it once prefetch has started, even before canplay fires.
-        tryPlay(el, false);
-        el.addEventListener("canplay", () => tryPlay(el, true), { once: true });
+        // Still invoke play() in the flip gesture turn — this is what unlocks
+        // the element on iOS even before canplay fires.
+        tryPlay(false);
+        el.addEventListener("canplay", () => tryPlay(true), { once: true });
         el.addEventListener("error", fallback, { once: true });
-        // If canplay stalls (common with some Anki .m4a), fall back to TTS voice.
         window.setTimeout(() => {
-          if (finished || audioElRef.current !== el) return;
+          if (!stillCurrent()) return;
+          if (!el.paused) {
+            finished = true;
+            return;
+          }
           if (el.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-            tryPlay(el, true);
+            tryPlay(true);
           } else {
             fallback();
           }
-        }, 1200);
+        }, 1500);
       }
       return;
     }
@@ -404,13 +404,11 @@ export function StudyView({ deckId }: { deckId?: string }) {
       audioElRef.current = null;
       return;
     }
-    const el = new Audio();
-    el.preload = "auto";
-    el.src = href;
+    const el = sharedAudio();
+    if (el.src !== href) el.src = href;
     audioElRef.current = el;
     return () => {
       el.pause();
-      if (audioElRef.current === el) audioElRef.current = null;
     };
   }, [audioHrefFor, audioUrl, current, stopAudio]);
 
@@ -814,6 +812,42 @@ function speakableTerm(term: string, reading?: string, language?: string) {
   if (reading?.trim()) return reading.trim();
   const stripped = term.replace(/[（(][^）)]+[）)]/g, "").trim();
   return stripped || term.trim();
+}
+
+let sharedAudioEl: HTMLAudioElement | null = null;
+
+/** Single reusable audio element for study playback (see playAudio). */
+function sharedAudio(): HTMLAudioElement {
+  if (!sharedAudioEl) {
+    configureAudioSession();
+    sharedAudioEl = new Audio();
+    sharedAudioEl.preload = "auto";
+    sharedAudioEl.setAttribute("playsinline", "");
+    // After the page comes back from the background (often after another app
+    // used the speaker), reset the element so the next play isn't stuck.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && sharedAudioEl?.src) {
+        sharedAudioEl.load();
+      }
+    });
+  }
+  return sharedAudioEl;
+}
+
+/**
+ * Safari 17+: mark clips as short "transient" sounds so they play over (and
+ * briefly duck) music or podcasts from other apps instead of being refused.
+ */
+function configureAudioSession() {
+  const session = (
+    navigator as Navigator & { audioSession?: { type: string } }
+  ).audioSession;
+  if (!session) return;
+  try {
+    session.type = "transient";
+  } catch {
+    // Unsupported type on this browser — keep the default.
+  }
 }
 
 async function speakFallback(text: string, language?: string) {

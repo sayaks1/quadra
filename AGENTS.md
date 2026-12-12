@@ -35,11 +35,21 @@ These are standing preferences for this repo. Apply on every vocab import withou
    Put tone-marked pinyin in `reading` for every Chinese card (e.g. `zhǔn bèi shèng dàn jié le`). Space syllables; keep list separators like `／` in the reading when the term is a cluster.  
    In `notes`, because the learner may not read characters yet: put a full pinyin line under every Chinese example sentence, and add `(pinyin)` after Chinese words/phrases in Breakdown and usage-context lines.
 
-6. Prefer the live cloud store (`https://quadra-tau.vercel.app/api/store` when that is the deployed app) so cards show up in study immediately.
+6. Prefer the live cloud store of **your own deployment** (`$QUADRA_APP_URL/api/store`) so cards show up in study immediately. If `QUADRA_APP_URL` isn't set, ask the user for their app's URL — never write to someone else's deployment. See "Adding cards to a live deployment" below.
 7. Card orientation: English (`meaning`) front; target language (`term`) back — including Korean Hangul as the target script.
 
 8. Study uses an Anki-style **new cards per day** cap (default **20** via `settings.anki.newCardsPerDay`). Do not remove or bypass this when changing queue logic. New cards must be **interleaved with reviews** (not dumped first); learning steps return mid-session. Same queue rules for every language/deck.
 Also mirrored in `.cursor/rules/vocab-imports.mdc` (`alwaysApply: true`).
+
+## Adding cards to a live deployment
+
+The API has no auth layer of its own; these steps work against any deployment you are allowed to write to.
+
+1. **Dedupe:** `GET $QUADRA_APP_URL/api/store` returns every deck, card and review. Find the deck id by `language` (`ja`, `ko`, `zh`) and compare terms per rule 2.
+2. **Audio:** generate an MP3 of the term (e.g. `edge-tts --voice ja-JP-NanamiNeural`, `ko-KR-SunHiNeural`, `zh-CN-XiaoxiaoNeural`; for Japanese prefer the hiragana reading). Upload it with `POST /api/media/upload`, body = raw bytes, headers `content-type: audio/mpeg` and `x-filename: tts_<lang>_v2_<cardId>.mp3`. Use the returned `audioKey`.
+3. **Cards:** `POST /api/cards/upsert` with `{"cards":[...]}`. Each card needs `id`, `deckId`, `term`, `reading`, `meaning`, `notes`, `audioKey`, `audioSource: "tts"`, `imageKey: null`, `deletedAt: null`, `createdAt`/`updatedAt` (ISO), and new-card `anki` state: `{"phase":"new","due":<now>,"ease":2.5,"reps":0,"lapses":0,"intervalDays":0,"learningStep":0,"lastReview":null}`. This endpoint only adds/updates — it never deletes other cards.
+4. **Verify:** re-fetch the store and confirm the ids are present and each `GET /api/media/<audioKey>` returns `audio/mpeg`.
+5. **Delete** (only duplicates you created): upsert the same card with `deletedAt` set — a soft delete.
 
 ## Stack reminders
 

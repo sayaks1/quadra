@@ -207,8 +207,10 @@ export function AddFlowModal({ onClose }: { onClose: () => void }) {
       });
       if (res.ok) {
         const data = await res.json();
-        audioKey = data.audioKey;
-        audioSource = "tts";
+        if (data.audioKey) {
+          audioKey = data.audioKey;
+          audioSource = "tts";
+        }
       }
     } catch {
       // optional
@@ -346,8 +348,10 @@ export function AddFlowModal({ onClose }: { onClose: () => void }) {
                     });
                     if (res.ok) {
                       const data = await res.json();
-                      audioKey = data.audioKey;
-                      audioSource = "tts";
+                      if (data.audioKey) {
+                        audioKey = data.audioKey;
+                        audioSource = "tts";
+                      }
                     }
                   } catch {
                     /* browser TTS later */
