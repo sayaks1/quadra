@@ -835,8 +835,9 @@ function sharedAudio(): HTMLAudioElement {
 }
 
 /**
- * Safari 17+: mark clips as short "transient" sounds so they play over (and
- * briefly duck) music or podcasts from other apps instead of being refused.
+ * Safari 17+: use the "playback" session so clips play even when the iPhone's
+ * silent switch is on. ("transient"/"ambient" sessions obey the silent switch,
+ * which made every clip silent for anyone studying with the ringer off.)
  */
 function configureAudioSession() {
   const session = (
@@ -844,7 +845,7 @@ function configureAudioSession() {
   ).audioSession;
   if (!session) return;
   try {
-    session.type = "transient";
+    session.type = "playback";
   } catch {
     // Unsupported type on this browser — keep the default.
   }
